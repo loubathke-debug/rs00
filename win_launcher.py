@@ -174,7 +174,7 @@ def ensure_venv_and_deps(need_build: bool) -> Optional[Path]:
         return None
 
     venv_py = get_venv_python()
-    req_mods = ["PyQt5", "can", "matplotlib", "numpy"]
+    req_mods = ["PyQt5", "can"]
     if need_build:
         req_mods.append("PyInstaller")
 
@@ -218,14 +218,14 @@ def ensure_venv_and_deps(need_build: bool) -> Optional[Path]:
 
     # 按 Python 版本选择 100% 有预编译二进制 wheel 的包版本，严禁本机编译 C++/Qt
     if (maj, min_) >= (3, 10):
-        core_pkgs = ["PyQt5", "matplotlib", "numpy", "python-can", "uptime"]
+        core_pkgs = ["PyQt5", "python-can", "uptime"]
         build_pkgs = ["pyinstaller"]
     elif (maj, min_) >= (3, 8):
-        core_pkgs = ["PyQt5==5.15.11", "matplotlib<3.8", "numpy<1.25", "python-can<4.5", "uptime"]
+        core_pkgs = ["PyQt5==5.15.11", "python-can<4.5", "uptime"]
         build_pkgs = ["pyinstaller<6.12"]
     else:
         # Python 3.7
-        core_pkgs = ["PyQt5==5.15.10", "matplotlib<3.6", "numpy<1.22", "python-can<4.4", "uptime"]
+        core_pkgs = ["PyQt5==5.15.10", "python-can<4.4", "uptime"]
         build_pkgs = ["pyinstaller==5.13.2"]
 
     install_list = core_pkgs + (build_pkgs if need_build else [])
@@ -234,7 +234,7 @@ def ensure_venv_and_deps(need_build: bool) -> Optional[Path]:
 
     ok = pip_install_with_fallback(
         venv_py,
-        ["--prefer-binary", "--only-binary=PyQt5,matplotlib,numpy"] + install_list,
+        ["--prefer-binary", "--only-binary=PyQt5"] + install_list,
         "安装核心依赖",
         fatal=True,
     )

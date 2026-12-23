@@ -422,8 +422,34 @@ class RobStrideATSerialBus:
 
 
 # =============================================================================
-# RS00 Physical & Protocol Constants
+# RobStride RS-Series Physical & Protocol Constants (RS00 ~ RS06, CAN 2.0)
 # =============================================================================
+
+@dataclass(frozen=True)
+class MotorModelSpec:
+    name: str
+    p_min: float
+    p_max: float
+    v_min: float
+    v_max: float
+    t_min: float
+    t_max: float
+    kp_min: float
+    kp_max: float
+    kd_min: float
+    kd_max: float
+    desc: str
+
+
+MOTOR_MODEL_SPECS: Dict[str, MotorModelSpec] = {
+    "RS00": MotorModelSpec("RS00", -12.57, 12.57, -33.0, 33.0, -14.0, 14.0, 0.0, 500.0, 0.0, 5.0, "RS00 (14 N·m / 33 rad/s)"),
+    "RS01": MotorModelSpec("RS01", -12.57, 12.57, -44.0, 44.0, -17.0, 17.0, 0.0, 500.0, 0.0, 5.0, "RS01 (17 N·m / 44 rad/s)"),
+    "RS02": MotorModelSpec("RS02", -12.57, 12.57, -44.0, 44.0, -17.0, 17.0, 0.0, 500.0, 0.0, 5.0, "RS02 (17 N·m / 44 rad/s)"),
+    "RS03": MotorModelSpec("RS03", -12.57, 12.57, -20.0, 20.0, -60.0, 60.0, 0.0, 5000.0, 0.0, 100.0, "RS03 (60 N·m / 20 rad/s)"),
+    "RS04": MotorModelSpec("RS04", -12.57, 12.57, -15.0, 15.0, -120.0, 120.0, 0.0, 5000.0, 0.0, 100.0, "RS04 (120 N·m / 15 rad/s)"),
+    "RS05": MotorModelSpec("RS05", -12.57, 12.57, -50.0, 50.0, -5.5, 5.5, 0.0, 500.0, 0.0, 5.0, "RS05 (5.5 N·m / 50 rad/s)"),
+    "RS06": MotorModelSpec("RS06", -12.57, 12.57, -50.0, 50.0, -36.0, 36.0, 0.0, 5000.0, 0.0, 100.0, "RS06 (36 N·m / 50 rad/s)"),
+}
 
 RS00_P_MIN, RS00_P_MAX = -12.57, 12.57   # rad (~ +/-4*pi)
 RS00_V_MIN, RS00_V_MAX = -33.0, 33.0     # rad/s (~ +/-315 rpm at 48V)
@@ -635,23 +661,26 @@ def encode_private_motion(
     kp: float,
     kd: float,
     torque_nm: float,
+    spec: Optional[MotorModelSpec] = None,
 ) -> can.Message:
-    t_u16 = float_to_uint(torque_nm, RS00_T_MIN, RS00_T_MAX, 16)
-    p_u16 = float_to_uint(pos_rad, RS00_P_MIN, RS00_P_MAX, 16)
-    v_u16 = float_to_uint(vel_rad_s, RS00_V_MIN, RS00_V_MAX, 16)
-    kp_u16 = float_to_uint(kp, RS00_KP_MIN, RS00_KP_MAX, 16)
-    kd_u16 = float_to_uint(kd, RS00_KD_MIN, RS00_KD_MAX, 16)
+    s = spec or MOTOR_MODEL_SPECS["RS00"]
+    t_u16 = float_to_uint(torque_nm, s.t_min, s.t_max, 16)
+    p_u16 = float_to_uint(pos_rad, s.p_min, s.p_max, 16)
+    v_u16 = float_to_uint(vel_rad_s, s.v_min, s.v_max, 16)
+    kp_u16 = float_to_uint(kp, s.kp_min, s.kp_max, 16)
+    kd_u16 = float_to_uint(kd, s.kd_min, s.kd_max, 16)
     arb_id = build_private_id(CommType.MOTION_CONTROL, t_u16, motor_id)
     data = struct.pack(">HHHH", p_u16, v_u16, kp_u16, kd_u16)
     return can.Message(arbitration_id=arb_id, data=data, is_extended_id=True)
 
 
-def decode_private_feedback(msg: can.Message) -> Optional[Dict[str, Any]]:
+def decode_private_feedback(msg: can.Message, spec: Optional[MotorModelSpec] = None) -> Optional[Dict[str, Any]]:
     if not msg.is_extended_id or len(msg.data) < 8:
         return None
     comm_type = (msg.arbitration_id >> 24) & 0x1F
     if comm_type != CommType.FEEDBACK:
         return None
+    s = spec or MOTOR_MODEL_SPECS["RS00"]
     motor_id = (msg.arbitration_id >> 8) & 0xFF
     fault_bits = (msg.arbitration_id >> 16) & 0x3F
     mode_state = (msg.arbitration_id >> 22) & 0x03
@@ -662,9 +691,9 @@ def decode_private_feedback(msg: can.Message) -> Optional[Dict[str, Any]]:
         "host_id": host_id,
         "fault_bits": fault_bits,
         "mode_state": mode_state,
-        "position_rad": uint_to_float(p_raw, RS00_P_MIN, RS00_P_MAX, 16),
-        "velocity_rad_s": uint_to_float(v_raw, RS00_V_MIN, RS00_V_MAX, 16),
-        "torque_nm": uint_to_float(t_raw, RS00_T_MIN, RS00_T_MAX, 16),
+        "position_rad": uint_to_float(p_raw, s.p_min, s.p_max, 16),
+        "velocity_rad_s": uint_to_float(v_raw, s.v_min, s.v_max, 16),
+        "torque_nm": uint_to_float(t_raw, s.t_min, s.t_max, 16),
         "temp_c": temp_raw * 0.1,
     }
 
@@ -676,12 +705,14 @@ def encode_mit_command(
     kp: float,
     kd: float,
     torque_nm: float,
+    spec: Optional[MotorModelSpec] = None,
 ) -> can.Message:
-    p_int = float_to_uint(pos_rad, RS00_P_MIN, RS00_P_MAX, 16)
-    v_int = float_to_uint(vel_rad_s, RS00_V_MIN, RS00_V_MAX, 12)
-    kp_int = float_to_uint(kp, RS00_KP_MIN, RS00_KP_MAX, 12)
-    kd_int = float_to_uint(kd, RS00_KD_MIN, RS00_KD_MAX, 12)
-    t_int = float_to_uint(torque_nm, RS00_T_MIN, RS00_T_MAX, 12)
+    s = spec or MOTOR_MODEL_SPECS["RS00"]
+    p_int = float_to_uint(pos_rad, s.p_min, s.p_max, 16)
+    v_int = float_to_uint(vel_rad_s, s.v_min, s.v_max, 12)
+    kp_int = float_to_uint(kp, s.kp_min, s.kp_max, 12)
+    kd_int = float_to_uint(kd, s.kd_min, s.kd_max, 12)
+    t_int = float_to_uint(torque_nm, s.t_min, s.t_max, 12)
     data = bytes([
         (p_int >> 8) & 0xFF,
         p_int & 0xFF,
@@ -695,9 +726,10 @@ def encode_mit_command(
     return can.Message(arbitration_id=motor_id & 0x7FF, data=data, is_extended_id=False)
 
 
-def decode_mit_feedback(msg: can.Message) -> Optional[Dict[str, Any]]:
+def decode_mit_feedback(msg: can.Message, spec: Optional[MotorModelSpec] = None) -> Optional[Dict[str, Any]]:
     if msg.is_extended_id or len(msg.data) < 6:
         return None
+    s = spec or MOTOR_MODEL_SPECS["RS00"]
     d = bytes(msg.data)
     motor_id = d[0] & 0xFF
     p_raw = (d[1] << 8) | d[2]
@@ -710,9 +742,9 @@ def decode_mit_feedback(msg: can.Message) -> Optional[Dict[str, Any]]:
         temp_c = raw_t * 0.1 if raw_t > 150 else float(d[6])
     return {
         "motor_id": motor_id,
-        "position_rad": uint_to_float(p_raw, RS00_P_MIN, RS00_P_MAX, 16),
-        "velocity_rad_s": uint_to_float(v_raw, RS00_V_MIN, RS00_V_MAX, 12),
-        "torque_nm": uint_to_float(t_raw, RS00_T_MIN, RS00_T_MAX, 12),
+        "position_rad": uint_to_float(p_raw, s.p_min, s.p_max, 16),
+        "velocity_rad_s": uint_to_float(v_raw, s.v_min, s.v_max, 12),
+        "torque_nm": uint_to_float(t_raw, s.t_min, s.t_max, 12),
         "temp_c": temp_c,
     }
 
@@ -770,6 +802,8 @@ class RobStride00Client:
         self.bus: Optional[can.BusABC] = None
         self.motor_id: int = 127
         self.protocol: str = "Private"  # "Private" or "MIT"
+        self.model: str = "RS00"
+        self.model_spec: MotorModelSpec = MOTOR_MODEL_SPECS["RS00"]
         self.telemetry = MotorTelemetry(motor_id=self.motor_id, protocol=self.protocol)
         self.params: Dict[int, Any] = {}
 
@@ -909,7 +943,7 @@ class RobStride00Client:
                 src_id = (msg.arbitration_id >> 8) & 0xFF
 
                 if comm_type == CommType.FEEDBACK:
-                    fb = decode_private_feedback(msg)
+                    fb = decode_private_feedback(msg, spec=self.model_spec)
                     if fb and (fb["motor_id"] == self.motor_id or self.telemetry.rx_count == 0):
                         self.telemetry.timestamp = now
                         self.telemetry.protocol = "Private"
@@ -956,7 +990,7 @@ class RobStride00Client:
             else:
                 # 11-bit standard CAN frame (MIT feedback or CANopen heartbeat)
                 if self.protocol == "MIT" and len(msg.data) >= 6:
-                    fb = decode_mit_feedback(msg)
+                    fb = decode_mit_feedback(msg, spec=self.model_spec)
                     if fb and (fb["motor_id"] == self.motor_id or msg.arbitration_id in (self.host_id, self.motor_id, 0x00)):
                         self.telemetry.timestamp = now
                         self.telemetry.protocol = "MIT"
@@ -1108,8 +1142,9 @@ class RobStride00Client:
 
         # 3. MIT Protocol safe probe (send Disable 0xFF..FD -> never energizes motor)
         if not found:
-            log("步骤 3/4: 探测 MIT 协议 (标准 11-bit 安全失能探针 0xFF..FD)...")
-            for mid in [127] + list(range(1, 17)):
+            log("步骤 3/4: 探测 MIT 协议 (标准 11-bit 安全失能探针 0xFF..FD, ID 127 & 1..126)...")
+            mit_ids = [127] + list(range(1, 33))
+            for mid in mit_ids:
                 req = can.Message(
                     arbitration_id=mid,
                     data=bytes([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFD]),
@@ -1122,10 +1157,10 @@ class RobStride00Client:
                         and len(m.data) >= 6
                         and ((m.data[0] & 0xFF) == target or m.arbitration_id in (self.host_id, target, 0x00))
                     ),
-                    timeout=0.03,
+                    timeout=0.025,
                 )
                 if resp is not None:
-                    fb = decode_mit_feedback(resp)
+                    fb = decode_mit_feedback(resp, spec=self.model_spec)
                     det_id = fb["motor_id"] if fb else mid
                     found[("MIT", det_id)] = DiscoveredMotor(
                         protocol="MIT",
@@ -1133,6 +1168,31 @@ class RobStride00Client:
                         detail=f"响应 ID=0x{resp.arbitration_id:03X}, pos={fb['position_rad']:.3f} rad" if fb else "MIT 响应",
                     )
                     log(f"  -> 发现 MIT 协议电机 ID={det_id}")
+            if not found and ids is None:
+                for mid in range(33, 127):
+                    req = can.Message(
+                        arbitration_id=mid,
+                        data=bytes([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFD]),
+                        is_extended_id=False,
+                    )
+                    resp = self._send_and_wait(
+                        req,
+                        lambda m, target=mid: (
+                            (not m.is_extended_id)
+                            and len(m.data) >= 6
+                            and ((m.data[0] & 0xFF) == target or m.arbitration_id in (self.host_id, target, 0x00))
+                        ),
+                        timeout=0.012,
+                    )
+                    if resp is not None:
+                        fb = decode_mit_feedback(resp, spec=self.model_spec)
+                        det_id = fb["motor_id"] if fb else mid
+                        found[("MIT", det_id)] = DiscoveredMotor(
+                            protocol="MIT",
+                            motor_id=det_id,
+                            detail=f"响应 ID=0x{resp.arbitration_id:03X}",
+                        )
+                        log(f"  -> 发现 MIT 协议电机 ID={det_id}")
 
         # 4. CANopen SDO Read 0x1000:00 (read-only)
         if not found:
@@ -1170,6 +1230,29 @@ class RobStride00Client:
             self.protocol = protocol
             self.telemetry.motor_id = self.motor_id
             self.telemetry.protocol = protocol
+
+    def set_motor_model(self, model: str) -> MotorModelSpec:
+        key = model.upper().strip()
+        spec = MOTOR_MODEL_SPECS.get(key, MOTOR_MODEL_SPECS["RS00"])
+        with self._lock:
+            self.model = spec.name
+            self.model_spec = spec
+        return spec
+
+    def set_power_profile(self, profile: str) -> None:
+        """Switch between '24V' (safe current/speed/VBUS guard) and '48V' (standard wide range)."""
+        with self._lock:
+            if profile.upper().startswith("24"):
+                self.safe_limits.enabled_24v_guard = True
+                self.safe_limits.max_current_a = SAFE_24V_DEFAULT_CURRENT_A
+                self.safe_limits.max_torque_nm = SAFE_24V_DEFAULT_TORQUE_NM
+                self.safe_limits.max_vel_rad_s = SAFE_24V_MAX_VEL_RAD_S
+                self.safe_limits.vbus_trip_low = SAFE_24V_VBUS_TRIP_LOW
+                self.safe_limits.vbus_trip_high = SAFE_24V_VBUS_TRIP_HIGH
+            else:
+                self.safe_limits.enabled_24v_guard = False
+                self.safe_limits.vbus_trip_low = 18.0
+                self.safe_limits.vbus_trip_high = 62.0
 
     # ------------------------------------------------------------------
     # Private Protocol Commands
@@ -1399,9 +1482,9 @@ class RobStride00Client:
             kd = clamp(kd, 0.0, 4.0)
 
         if self.protocol == "MIT":
-            msg = encode_mit_command(self.motor_id, pos_rad, vel_rad_s, kp, kd, torque_nm)
+            msg = encode_mit_command(self.motor_id, pos_rad, vel_rad_s, kp, kd, torque_nm, spec=self.model_spec)
         else:
-            msg = encode_private_motion(self.motor_id, pos_rad, vel_rad_s, kp, kd, torque_nm)
+            msg = encode_private_motion(self.motor_id, pos_rad, vel_rad_s, kp, kd, torque_nm, spec=self.model_spec)
         self._send(msg)
 
     def poll_telemetry(self) -> MotorTelemetry:
