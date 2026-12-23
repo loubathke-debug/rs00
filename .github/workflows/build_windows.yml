@@ -1,0 +1,47 @@
+name: Build Windows Standalone EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller python-can gs-usb libusb PyQt5 matplotlib numpy uptime
+
+      - name: Build RS00_Tool.exe
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name RS00_Tool `
+            --hidden-import=can.interfaces.pcan `
+            --hidden-import=can.interfaces.gs_usb `
+            --hidden-import=can.interfaces.socketcan `
+            --collect-all=can `
+            --collect-all=gs_usb `
+            --collect-all=usb `
+            rs00_gui.py
+          Copy-Item README_WINDOWS.txt dist\RS00_Tool\
+          if (Test-Path "使用说明书_RS00测试上位机.md") { Copy-Item "使用说明书_RS00测试上位机.md" dist\RS00_Tool\ }
+
+      - name: Zip standalone bundle
+        run: Compress-Archive -Path dist\RS00_Tool -DestinationPath RS00_Tool_Windows.zip
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RS00_Tool_Windows
+          path: RS00_Tool_Windows.zip
+          retention-days: 30
