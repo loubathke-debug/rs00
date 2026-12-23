@@ -101,8 +101,8 @@ SIMPLE_MODES = [
 ]
 
 POWER_PROFILES = [
-    ("24V 电源保护 (限流≤3.5A, 限速≤12.5 rad/s)", "24V"),
-    ("48V 标准供电 (解除24V限幅, 适用24~60V大电流电源)", "48V"),
+    ("48V 标准供电 (默认，支持 24~60V 宽压，放开电压/电流限制)", "48V"),
+    ("24V 小电源保护 (限流≤3.5A, 限速≤12.5 rad/s)", "24V"),
 ]
 
 
@@ -126,6 +126,7 @@ class RobStride00Window(QtWidgets.QMainWindow):
 
         self._build_ui()
         self._connect_signals()
+        self.client.set_power_profile("48V")
         self._on_model_changed()
         self._update_mode_fields()
 
@@ -467,12 +468,12 @@ class RobStride00Window(QtWidgets.QMainWindow):
             self._append_log(f"已切换电机型号参数 -> {spec.desc} (Kp≤{spec.kp_max:g}, Kd≤{spec.kd_max:g})")
 
     def on_power_profile_changed(self) -> None:
-        code = str(self.combo_power.currentData() or "24V")
+        code = str(self.combo_power.currentData() or "48V")
         self.client.set_power_profile(code)
         if code == "24V":
-            self._append_log("供电模式 -> 24V 电源保护 (限流≤3.5A, 限速≤12.5 rad/s, VBUS 保护 19~34V)")
+            self._append_log("供电模式 -> 24V 小电源保护 (限流≤3.5A, 限速≤12.5 rad/s, VBUS 保护 19~34V)")
         else:
-            self._append_log("供电模式 -> 48V 标准供电 (已解除 24V 软限幅与 34V 过压阈值，请确认电源电流充足)")
+            self._append_log("供电模式 -> 48V 标准供电 (已放开电压与电流软限幅，支持 24~60V)")
 
     def _update_mode_fields(self) -> None:
         mode = self._current_mode()
