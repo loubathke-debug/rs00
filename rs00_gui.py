@@ -122,6 +122,7 @@ class RobStride00Window(QtWidgets.QMainWindow):
         self.client.set_watchdog_callback(lambda msg: self.sig_watchdog.emit(msg))
 
         self._mit_stream_active = False
+        self._mit_cmd = (0.0, 0.0, 10.0, 0.8)  # latched (rad, vel, kp, kd)
         self._poll_counter = 0
 
         self._build_ui()
@@ -500,7 +501,8 @@ class RobStride00Window(QtWidgets.QMainWindow):
         else:
             self.lbl_speed_title.setText("目标速度:")
             self.sp_speed.setRange(-spec.v_max, spec.v_max)
-            self.btn_send_cmd.setText("发送 MIT 控制 (40Hz 跟踪)")
+            self.sp_speed.setValue(0.0)
+            self.btn_send_cmd.setText("执行 MIT 定位 (更新目标)")
 
         self.lbl_mit_title.setVisible(is_mit)
         self.mit_widget.setVisible(is_mit)
@@ -592,7 +594,7 @@ class RobStride00Window(QtWidgets.QMainWindow):
         if connected:
             self.btn_connect.setText("断开")
             self.btn_connect.setStyleSheet("background-color: #475569; font-weight: bold;")
-            self.lbl_conn.setText(f"● 已连接 ({self.client.bustype}:{self.client.channel})")
+            self.lbl_conn.setText(f"● 已连接 ({self.client.channel})")
             self.lbl_conn.setStyleSheet("color: #4ade80; font-weight: bold;")
         else:
             self.btn_connect.setText("连接")
@@ -724,6 +726,7 @@ class RobStride00Window(QtWidgets.QMainWindow):
                 vel = self.sp_speed.value()
                 kp = self.sp_mit_kp.value()
                 kd = self.sp_mit_kd.value()
+                self._mit_cmd = (rad, vel, kp, kd)
                 self.client.send_motion_control(rad, vel, kp, kd, 0.0)
                 self._mit_stream_active = True
                 self._append_log(
@@ -825,13 +828,8 @@ class RobStride00Window(QtWidgets.QMainWindow):
         if not self._mit_stream_active or not self.client.is_connected:
             return
         try:
-            self.client.send_motion_control(
-                math.radians(self.sp_angle_deg.value()),
-                self.sp_speed.value(),
-                self.sp_mit_kp.value(),
-                self.sp_mit_kd.value(),
-                0.0,
-            )
+            rad, vel, kp, kd = self._mit_cmd
+            self.client.send_motion_control(rad, vel, kp, kd, 0.0)
         except Exception as e:
             self._mit_stream_active = False
             self._append_log(f"MIT 连续发送中断: {e}")
