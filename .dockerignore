@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+logs/
+*.csv
+*.tar
+rs00_gui.py
+run_gui.sh
